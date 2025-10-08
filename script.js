@@ -19,32 +19,34 @@ document.addEventListener("DOMContentLoaded", () => {
   let allSoldHouses = [];
   let editImages = [];
 
-  const request = indexedDB.open("RealEstateDB", 3); // Versiya 3
+  // Yangi IndexedDB nomi (eskisidan farqli)
+  const DB_NAME = "RealEstateDB_New";
+  const DB_VERSION = 1;
+
+  const request = indexedDB.open(DB_NAME, DB_VERSION);
 
   request.onupgradeneeded = (event) => {
     db = event.target.result;
     const tx = event.target.transaction;
 
-    // Uylar
+    // Uylar uchun yangi nom bilan store
     let housesStore;
-    if (!db.objectStoreNames.contains("houses")) {
-      housesStore = db.createObjectStore("houses", { keyPath: "id", autoIncrement: true });
+    if (!db.objectStoreNames.contains("newHouses")) {
+      housesStore = db.createObjectStore("newHouses", { keyPath: "id", autoIncrement: true });
       housesStore.createIndex("price_idx", "price", { unique: false });
     } else {
-      housesStore = tx.objectStore("houses");
+      housesStore = tx.objectStore("newHouses");
       if (!housesStore.indexNames.contains("price_idx")) {
         housesStore.createIndex("price_idx", "price", { unique: false });
       }
     }
 
-    // Sotilgan uylar
-    if (!db.objectStoreNames.contains("soldHouses")) {
-      db.createObjectStore("soldHouses", { keyPath: "id", autoIncrement: true });
+    if (!db.objectStoreNames.contains("newSoldHouses")) {
+      db.createObjectStore("newSoldHouses", { keyPath: "id", autoIncrement: true });
     }
 
-    // Avto saqlash
-    if (!db.objectStoreNames.contains("autosave")) {
-      db.createObjectStore("autosave");
+    if (!db.objectStoreNames.contains("autosaveNew")) {
+      db.createObjectStore("autosaveNew");
     }
   };
 
@@ -119,8 +121,8 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   function saveHouse(data) {
-    const tx = db.transaction("houses", "readwrite");
-    const store = tx.objectStore("houses");
+    const tx = db.transaction("newHouses", "readwrite");
+    const store = tx.objectStore("newHouses");
     if (editId !== null) {
       data.id = editId;
       store.put(data);
@@ -147,8 +149,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function render(filter = "") {
     houseList.innerHTML = "";
-    const tx = db.transaction("houses", "readonly");
-    const store = tx.objectStore("houses");
+    const tx = db.transaction("newHouses", "readonly");
+    const store = tx.objectStore("newHouses");
 
     try {
       if (filter === "") {
@@ -187,7 +189,6 @@ document.addEventListener("DOMContentLoaded", () => {
         };
       }
     } catch (err) {
-      // Fallback: index mavjud emas
       store.getAll().onsuccess = (event) => {
         allHouses = event.target.result.filter(h => h.price.toString().includes(filter));
         renderHouses(allHouses);
@@ -221,8 +222,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function renderSold() {
     soldList.innerHTML = "";
-    const tx = db.transaction("soldHouses", "readonly");
-    const store = tx.objectStore("soldHouses");
+    const tx = db.transaction("newSoldHouses", "readonly");
+    const store = tx.objectStore("newSoldHouses");
     store.getAll().onsuccess = (event) => {
       allSoldHouses = event.target.result;
       if (allSoldHouses.length === 0) {
@@ -288,90 +289,95 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("housePhone").value = h.phone;
     document.getElementById("houseLocation").value = h.location;
     document.getElementById("houseDesc").value = h.desc;
-    editImages = h.images ? h.images.slice() : [];
-    editId = id;
+    editId = h.id;
+    editImages = h.images || [];
     modal.style.display = "flex";
   };
 
   window.deleteHouse = function (id) {
-    if (confirm("Haqiqatan o‘chirilsinmi?")) {
-      const tx = db.transaction("houses", "readwrite");
-      tx.objectStore("houses").delete(id);
-      tx.oncomplete = () => render();
-    }
-  };
-
-  window.deleteSoldHouse = function (id) {
-    if (confirm("Sotilgan uy o‘chirilsinmi?")) {
-      const tx = db.transaction("soldHouses", "readwrite");
-      tx.objectStore("soldHouses").delete(id);
-      tx.oncomplete = () => renderSold();
-    }
+    if (!confirm("Rostdan ham o‘chirmoqchimisiz?")) return;
+    const tx = db.transaction("newHouses", "readwrite");
+    const store = tx.objectStore("newHouses");
+    store.delete(id);
+    tx.oncomplete = () => render();
   };
 
   window.sellHouse = function (id) {
-    if (confirm("Bu uy sotildimi?")) {
-      const tx = db.transaction(["houses", "soldHouses"], "readwrite");
-      const housesStore = tx.objectStore("houses");
-      const soldStore = tx.objectStore("soldHouses");
+    if (!confirm("Uy sotildi deb belgilaysizmi?")) return;
 
-      housesStore.get(id).onsuccess = (e) => {
-        const house = e.target.result;
-        if (!house) return;
-        housesStore.delete(id);
-        soldStore.add(house);
-      };
+    const tx = db.transaction(["newHouses", "newSoldHouses"], "readwrite");
+    const housesStore = tx.objectStore("newHouses");
+    const soldStore = tx.objectStore("newSoldHouses");
 
-      tx.oncomplete = () => {
-        render();
-        renderSold();
-      };
-    }
+    housesStore.get(id).onsuccess = (e) => {
+      const house = e.target.result;
+      if (!house) return alert("Uy topilmadi!");
+      soldStore.add(house);
+      housesStore.delete(id);
+    };
+
+    tx.oncomplete = () => {
+      render();
+      alert("Uy sotildi sifatida belgilandi!");
+    };
   };
+
+  window.deleteSoldHouse = function (id) {
+    if (!confirm("Sotilgan uyni o‘chirishni tasdiqlaysizmi?")) return;
+    const tx = db.transaction("newSoldHouses", "readwrite");
+    const store = tx.objectStore("newSoldHouses");
+    store.delete(id);
+    tx.oncomplete = () => renderSold();
+  };
+
+  // Avtomatik draft saqlash
+  const AUTO_SAVE_STORE = "autosaveNew";
 
   function saveDraft() {
     const draft = {
-      address: document.getElementById("houseAddress").value,
-      price: document.getElementById("housePrice").value,
-      rooms: document.getElementById("houseRooms").value,
-      size: document.getElementById("houseSize").value,
-      owner: document.getElementById("houseOwner").value,
-      phone: document.getElementById("housePhone").value,
-      location: document.getElementById("houseLocation").value,
-      desc: document.getElementById("houseDesc").value,
-      images: editImages.slice(),
+      address: document.getElementById("houseAddress").value.trim(),
+      price: document.getElementById("housePrice").value.trim(),
+      rooms: document.getElementById("houseRooms").value.trim(),
+      size: document.getElementById("houseSize").value.trim(),
+      owner: document.getElementById("houseOwner").value.trim(),
+      phone: document.getElementById("housePhone").value.trim(),
+      location: document.getElementById("houseLocation").value.trim(),
+      desc: document.getElementById("houseDesc").value.trim(),
+      images: editImages.slice()
     };
-    const tx = db.transaction("autosave", "readwrite");
-    const store = tx.objectStore("autosave");
+
+    const tx = db.transaction(AUTO_SAVE_STORE, "readwrite");
+    const store = tx.objectStore(AUTO_SAVE_STORE);
     store.put(draft, "draft");
   }
 
   function loadDraft() {
-    const tx = db.transaction("autosave", "readonly");
-    const store = tx.objectStore("autosave");
+    const tx = db.transaction(AUTO_SAVE_STORE, "readonly");
+    const store = tx.objectStore(AUTO_SAVE_STORE);
     store.get("draft").onsuccess = (e) => {
       const draft = e.target.result;
-      if (draft) {
-        document.getElementById("houseAddress").value = draft.address || "";
-        document.getElementById("housePrice").value = draft.price || "";
-        document.getElementById("houseRooms").value = draft.rooms || "";
-        document.getElementById("houseSize").value = draft.size || "";
-        document.getElementById("houseOwner").value = draft.owner || "";
-        document.getElementById("housePhone").value = draft.phone || "";
-        document.getElementById("houseLocation").value = draft.location || "";
-        document.getElementById("houseDesc").value = draft.desc || "";
-        editImages = draft.images || [];
-      }
+      if (!draft) return;
+
+      document.getElementById("houseAddress").value = draft.address || "";
+      document.getElementById("housePrice").value = draft.price || "";
+      document.getElementById("houseRooms").value = draft.rooms || "";
+      document.getElementById("houseSize").value = draft.size || "";
+      document.getElementById("houseOwner").value = draft.owner || "";
+      document.getElementById("housePhone").value = draft.phone || "";
+      document.getElementById("houseLocation").value = draft.location || "";
+      document.getElementById("houseDesc").value = draft.desc || "";
+      editImages = draft.images || [];
     };
   }
 
   function clearDraft() {
-    const tx = db.transaction("autosave", "readwrite");
-    tx.objectStore("autosave").delete("draft");
+    const tx = db.transaction(AUTO_SAVE_STORE, "readwrite");
+    const store = tx.objectStore(AUTO_SAVE_STORE);
+    store.delete("draft");
   }
 
-  const inputs = form.querySelectorAll("input, textarea");
-  inputs.forEach(input => {
-    input.addEventListener("input", saveDraft);
-  });
+  // Draftni har 5 soniyada saqlaymiz
+  setInterval(() => {
+    if (modal.style.display === "flex") saveDraft();
+  }, 5000);
 });
