@@ -19,24 +19,30 @@ document.addEventListener("DOMContentLoaded", () => {
   let allSoldHouses = [];
   let editImages = [];
 
-  // IndexedDB ochish va object store yaratish, price uchun index qo'shildi
-  const request = indexedDB.open("RealEstateDB", 2); // versiyani 2 ga ko'tardik
+  const request = indexedDB.open("RealEstateDB", 3); // Versiya 3
 
   request.onupgradeneeded = (event) => {
     db = event.target.result;
+    const tx = event.target.transaction;
+
+    // Uylar
+    let housesStore;
     if (!db.objectStoreNames.contains("houses")) {
-      const housesStore = db.createObjectStore("houses", { keyPath: "id", autoIncrement: true });
+      housesStore = db.createObjectStore("houses", { keyPath: "id", autoIncrement: true });
       housesStore.createIndex("price_idx", "price", { unique: false });
     } else {
-      // Agar eski versiyada bo'lsa, index qo'shamiz (upgrade uchun)
-      const housesStore = event.target.transaction.objectStore("houses");
+      housesStore = tx.objectStore("houses");
       if (!housesStore.indexNames.contains("price_idx")) {
         housesStore.createIndex("price_idx", "price", { unique: false });
       }
     }
+
+    // Sotilgan uylar
     if (!db.objectStoreNames.contains("soldHouses")) {
       db.createObjectStore("soldHouses", { keyPath: "id", autoIncrement: true });
     }
+
+    // Avto saqlash
     if (!db.objectStoreNames.contains("autosave")) {
       db.createObjectStore("autosave");
     }
@@ -49,7 +55,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   request.onerror = (e) => console.error("DB xato:", e);
 
-  // Modal open/close
   addBtn.onclick = () => {
     modal.style.display = "flex";
     loadDraft();
@@ -76,10 +81,8 @@ document.addEventListener("DOMContentLoaded", () => {
     soldModal.style.display = "none";
   };
 
-  // Forma submit
   form.onsubmit = (e) => {
     e.preventDefault();
-
     const data = {
       address: document.getElementById("houseAddress").value.trim(),
       price: parseInt(document.getElementById("housePrice").value) || 0,
@@ -134,7 +137,6 @@ document.addEventListener("DOMContentLoaded", () => {
     };
   }
 
-  // Debounce funksiyasi (qidiruv tezligini oshirish uchun)
   function debounce(func, wait) {
     let timeout;
     return function (...args) {
@@ -143,53 +145,56 @@ document.addEventListener("DOMContentLoaded", () => {
     };
   }
 
-  // Narx bo'yicha qidiruv uchun IndexedDB indexdan foydalanish
   function render(filter = "") {
     houseList.innerHTML = "";
     const tx = db.transaction("houses", "readonly");
     const store = tx.objectStore("houses");
 
-    if (filter === "") {
-      // Barcha uylar
-      store.getAll().onsuccess = (event) => {
-        allHouses = event.target.result;
-        renderHouses(allHouses);
-      };
-    } else {
-      const priceIndex = store.index("price_idx");
-      const numFilter = Number(filter);
-
-      if (isNaN(numFilter)) {
-        // Agar raqam emas, hamma uylarni olish va filter bilan string qidiruv
+    try {
+      if (filter === "") {
         store.getAll().onsuccess = (event) => {
-          allHouses = event.target.result.filter(h => h.price.toString().includes(filter));
+          allHouses = event.target.result;
           renderHouses(allHouses);
         };
-        return;
-      }
+      } else {
+        const priceIndex = store.index("price_idx");
+        const numFilter = Number(filter);
 
-      // range orqali narxlarni cheklash uchun (masalan 12 -> 120..129)
-      const strLen = filter.length;
-      const power = Math.max(0, 3 - strLen);
-      const minRange = numFilter * Math.pow(10, power);
-      const maxRange = minRange + Math.pow(10, power) - 1;
-      const range = IDBKeyRange.bound(minRange, maxRange);
-
-      const result = [];
-      priceIndex.openCursor(range).onsuccess = (event) => {
-        const cursor = event.target.result;
-        if (cursor) {
-          result.push(cursor.value);
-          cursor.continue();
-        } else {
-          allHouses = result;
-          renderHouses(allHouses);
+        if (isNaN(numFilter)) {
+          store.getAll().onsuccess = (event) => {
+            allHouses = event.target.result.filter(h => h.price.toString().includes(filter));
+            renderHouses(allHouses);
+          };
+          return;
         }
+
+        const strLen = filter.length;
+        const power = Math.max(0, 3 - strLen);
+        const minRange = numFilter * Math.pow(10, power);
+        const maxRange = minRange + Math.pow(10, power) - 1;
+        const range = IDBKeyRange.bound(minRange, maxRange);
+
+        const result = [];
+        priceIndex.openCursor(range).onsuccess = (event) => {
+          const cursor = event.target.result;
+          if (cursor) {
+            result.push(cursor.value);
+            cursor.continue();
+          } else {
+            allHouses = result;
+            renderHouses(allHouses);
+          }
+        };
+      }
+    } catch (err) {
+      // Fallback: index mavjud emas
+      store.getAll().onsuccess = (event) => {
+        allHouses = event.target.result.filter(h => h.price.toString().includes(filter));
+        renderHouses(allHouses);
       };
     }
   }
 
-  // Uylar ro'yxatini render qilish uchun alohida funksiya
   function renderHouses(houses) {
     houseList.innerHTML = "";
     if (houses.length === 0) {
@@ -214,15 +219,12 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Sotilgan uylarni render qilish
   function renderSold() {
     soldList.innerHTML = "";
-
     const tx = db.transaction("soldHouses", "readonly");
     const store = tx.objectStore("soldHouses");
     store.getAll().onsuccess = (event) => {
       allSoldHouses = event.target.result;
-
       if (allSoldHouses.length === 0) {
         soldList.innerHTML = "<p>Sotilgan uylar mavjud emas.</p>";
         return;
@@ -245,21 +247,16 @@ document.addEventListener("DOMContentLoaded", () => {
     };
   }
 
-  // Debounce bilan qidiruv eventini o'rnatish
   const debouncedRender = debounce((e) => {
     render(e.target.value.trim());
   }, 300);
 
   searchInput.addEventListener("input", debouncedRender);
 
-  // Batafsil (Ko‘rish)
-  window.showDetail = function(id, isSold = false) {
-    let house = null;
-    if (isSold) {
-      house = allSoldHouses.find(x => x.id === id);
-    } else {
-      house = allHouses.find(x => x.id === id);
-    }
+  window.showDetail = function (id, isSold = false) {
+    const house = isSold
+      ? allSoldHouses.find((x) => x.id === id)
+      : allHouses.find((x) => x.id === id);
     if (!house) return;
 
     detailContent.innerHTML = `
@@ -269,10 +266,10 @@ document.addEventListener("DOMContentLoaded", () => {
       <p><b>Maydon:</b> ${house.size} m²</p>
       <p><b>Egasining ismi:</b> ${house.owner}</p>
       <p><b>Telefon:</b> ${house.phone}</p>
-      ${house.location ? `<p><a href="${house.location}" target="_blank" rel="noopener noreferrer">📍 Lokatsiya</a></p>` : ""}
+      ${house.location ? `<p><a href="${house.location}" target="_blank">📍 Lokatsiya</a></p>` : ""}
       <p><b>Tavsif:</b> ${house.desc}</p>
       <div class="detail-images">
-        ${house.images && house.images.length > 0
+        ${house.images?.length
           ? house.images.map(img => `<img src="${img}" alt="Uy rasmi" style="max-width:100px; margin: 5px;">`).join("")
           : "<p>Rasm mavjud emas</p>"}
       </div>
@@ -280,11 +277,9 @@ document.addEventListener("DOMContentLoaded", () => {
     detailModal.style.display = "flex";
   };
 
-  // Edit (tahrirlash)
-  window.editHouse = function(id) {
-    const h = allHouses.find(x => x.id === id);
+  window.editHouse = function (id) {
+    const h = allHouses.find((x) => x.id === id);
     if (!h) return;
-
     document.getElementById("houseAddress").value = h.address;
     document.getElementById("housePrice").value = h.price;
     document.getElementById("houseRooms").value = h.rooms;
@@ -293,15 +288,12 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("housePhone").value = h.phone;
     document.getElementById("houseLocation").value = h.location;
     document.getElementById("houseDesc").value = h.desc;
-
     editImages = h.images ? h.images.slice() : [];
-
     editId = id;
     modal.style.display = "flex";
   };
 
-  // Delete uylar ro'yxatidan
-  window.deleteHouse = function(id) {
+  window.deleteHouse = function (id) {
     if (confirm("Haqiqatan o‘chirilsinmi?")) {
       const tx = db.transaction("houses", "readwrite");
       tx.objectStore("houses").delete(id);
@@ -309,8 +301,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
 
-  // Delete sotilgan uylar ro'yxatidan
-  window.deleteSoldHouse = function(id) {
+  window.deleteSoldHouse = function (id) {
     if (confirm("Sotilgan uy o‘chirilsinmi?")) {
       const tx = db.transaction("soldHouses", "readwrite");
       tx.objectStore("soldHouses").delete(id);
@@ -318,8 +309,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
 
-  // Sotildi holatiga o'tkazish
-  window.sellHouse = function(id) {
+  window.sellHouse = function (id) {
     if (confirm("Bu uy sotildimi?")) {
       const tx = db.transaction(["houses", "soldHouses"], "readwrite");
       const housesStore = tx.objectStore("houses");
@@ -328,7 +318,6 @@ document.addEventListener("DOMContentLoaded", () => {
       housesStore.get(id).onsuccess = (e) => {
         const house = e.target.result;
         if (!house) return;
-
         housesStore.delete(id);
         soldStore.add(house);
       };
@@ -340,7 +329,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
 
-  // Autosave - draft yaratish, load qilish va tozalash
   function saveDraft() {
     const draft = {
       address: document.getElementById("houseAddress").value,
@@ -382,10 +370,8 @@ document.addEventListener("DOMContentLoaded", () => {
     tx.objectStore("autosave").delete("draft");
   }
 
-  // Autosave eventlar (input va textarea lar uchun)
   const inputs = form.querySelectorAll("input, textarea");
   inputs.forEach(input => {
     input.addEventListener("input", saveDraft);
   });
-
 });
